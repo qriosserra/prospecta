@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+
+# Configuration locale (contient des codes postaux / filtres personnels)
+config.json
+
+# Sorties CSV
+csv/*
+
+# Fichiers de debug
+debug/*
+
+# CV
+cv/*
+
+# Pages web téléchargées
+web-pages/
+
+# Logs
+*.log

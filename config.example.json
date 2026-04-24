@@ -1,0 +1,14 @@
+{
+  "nafCodes": ["6201Z", "6202A", "6202B"],
+  "nafPrefixes": ["6203"],
+  "postalCodes": ["34000", "34070", "34080"],
+  "communes": ["Montpellier", "Lattes"],
+  "employeeCounts": ["11", "12", "21", "22"],
+  "employeeCountsEtab": [],
+  "legalForms": ["5710", "5499", "5308"],
+  "keywords": ["digital", "web"],
+  "status": "",
+  "output": "csv/resultats.csv",
+  "delay": 1500,
+  "enrichActiviteDeclaree": false
+}

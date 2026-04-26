@@ -4,6 +4,8 @@
 
 | Code | Libellé |
 | --- | --- |
+| `5821Z` | Édition de jeux électroniques |
+| `5829C` | Édition de logiciels applicatifs |
 | `6201Z` | Programmation informatique |
 | `6202A` | Conseil en systèmes et logiciels informatiques |
 | `6202B` | Tierce maintenance de systèmes et d'applications informatiques |
@@ -11,7 +13,9 @@
 | `6209Z` | Autres activités informatiques |
 | `6311Z` | Traitement de données, hébergement et activités connexes |
 | `6312Z` | Portails Internet |
+| `6399Z` | Autres services d'information n.c.a. |
 | `7022Z` | Conseil pour les affaires et autres conseils de gestion |
+| `7219Z` | Recherche-développement en autres sciences physiques et naturelles |
 | `7311Z` | Activités des agences de publicité |
 | `7312Z` | Régie publicitaire de médias |
 

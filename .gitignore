@@ -4,9 +4,6 @@ node_modules/
 # Environment variables
 .env
 
-# Configuration locale (contient des codes postaux / filtres personnels)
-config.json
-
 # Sorties CSV
 csv/*
 
@@ -16,8 +13,9 @@ debug/*
 # CV
 cv/*
 
-# Pages web téléchargées
-web-pages/
+markdown/
+lettre-motivation/
+example/
 
 # Logs
 *.log

@@ -12,6 +12,8 @@ const SOCIETE_COM_BASE_URL = 'https://www.societe.com/societe';
 const PER_PAGE = 25;
 const DEFAULT_DELAY_MS = 300;
 const SOCIETE_COM_DELAY_MS = 600;
+const DUCKDUCKGO_DELAY_MS = 1000;
+const DUCKDUCKGO_LITE_URL = 'https://lite.duckduckgo.com/lite/';
 const STATUS_OPEN = 'Ouvert';
 const STATUS_CLOSED = 'Fermé';
 
@@ -26,6 +28,29 @@ const STATUS_GOUV_CODE_MAP = {
   a: 'A',
   c: 'C',
 };
+
+// Domains treated as business directories / social networks (not company websites)
+const DIRECTORY_DOMAINS = [
+  'annuaire-entreprises.data.gouv.fr', 'societe.com', 'pappers.fr',
+  'lefigaro.fr', 'kompass.com', 'dnb.com', 'hoodspot.fr',
+  'mon-informaticien.com', 'procedurecollective.fr', 'ac-franchise.com',
+  'infogreffe.fr', 'verif.com', 'manageo.fr', 'corporama.com',
+  'pages-jaunes.fr', 'pagesjaunes.fr', 'linkedin.com', 'facebook.com',
+  'twitter.com', 'x.com', 'youtube.com', 'instagram.com', 'viadeo.com',
+  'score3.fr', 'duckduckgo.com', 'google.com', 'bing.com',
+  'info-entreprise.fr', 'nomination.fr', 'bodacc.fr', 'infonet.fr',
+  'societe.ninja', 'play.google.com', 'apps.apple.com', 'kipoced.com',
+  'observer.capital', 'impayes.com', 'getbunq.app', 'pennylane.com',
+  'insee.fr', 'registre.entreprises.gouv.fr', 'twitter.com',
+];
+
+// Stop words excluded from company name token matching against domains
+const COMPANY_NAME_STOP_WORDS = new Set([
+  'SAS', 'SARL', 'SA', 'SCI', 'SNC', 'EURL', 'SCM', 'SEL',
+  'DE', 'DU', 'LA', 'LE', 'LES', 'ET', 'EN', 'AU', 'AUX',
+  'SERVICES', 'SOLUTIONS', 'TECHNOLOGIES', 'TECH', 'CONSULTING',
+  'FRANCE', 'GROUPE', 'GROUP', 'DIGITAL', 'INFO', 'INFORMATIQUE',
+]);
 
 // Maps SIRENE etat_administratif codes to display labels
 const STATUS_LABEL_MAP = { A: STATUS_OPEN, C: STATUS_CLOSED };
@@ -82,6 +107,11 @@ async function main() {
     return;
   }
 
+  if (options.enrichWebsiteCsvPath) {
+    await runEnrichWebsiteMode(options.enrichWebsiteCsvPath);
+    return;
+  }
+
   if (options.config) {
     await runConfigMode(options);
     return;
@@ -122,6 +152,7 @@ function printUsage() {
   console.error('  --debug-json <f>       Écrit le JSON brut de la 1ère réponse API dans <f> pour diagnostic');
   console.error('  --enrich-activite      Active la récupération de l\'activité déclarée via societe.com lors du scraping');
   console.error('  --enrich-csv <f>       Mode 2e passe : enrichit un CSV existant avec "activite_declaree" (societe.com)');
+  console.error('  --enrich-website <f>   Mode 2e passe : recherche le site web des entreprises sans "site_web" (societe.com)');
 }
 
 // ─── Argument parsing ─────────────────────────────────────────────────────────
@@ -155,6 +186,7 @@ function parseOptions(args) {
     employeeCountsEtab: null,
     enrichActiviteDeclaree: false,
     enrichCsvPath: null,
+    enrichWebsiteCsvPath: null,
     pagesScraped: 0,
     debugJson: null,
   };
@@ -190,6 +222,9 @@ function parseOptions(args) {
         break;
       case '--enrich-csv':
         options.enrichCsvPath = args[++i];
+        break;
+      case '--enrich-website':
+        options.enrichWebsiteCsvPath = args[++i];
         break;
       case '--etab-employee-counts': {
         const nextArg = args[i + 1];
@@ -252,6 +287,63 @@ async function runEnrichMode(csvPath) {
   const updatedContent = [lines[0], ...allRows.map(buildCsvRowFromFields)].join('\n') + '\n';
   fs.writeFileSync(csvPath, updatedContent, 'utf8');
   console.error(`\nEnrichissement terminé : ${count} ligne(s) mise(s) à jour dans ${csvPath}`);
+}
+
+// ─── Enrich website mode ────────────────────────────────────────────────────────
+
+async function runEnrichWebsiteMode(csvPath) {
+  if (!fs.existsSync(csvPath)) {
+    throw new Error(`Fichier introuvable : ${csvPath}`);
+  }
+
+  const content = fs.readFileSync(csvPath, 'utf8');
+  const lines = content.split('\n').filter(l => l.trim());
+
+  if (lines.length < 2) {
+    console.error('Aucune donnée à enrichir.');
+    return;
+  }
+
+  const headers = parseCsvLine(lines[0]);
+  const siteWebIdx = headers.indexOf('site_web');
+  const societeUrlIdx = headers.indexOf('societe_url');
+  const nomIdx = headers.indexOf('nom');
+  const adresseIdx = headers.indexOf('adresse');
+  const domaineIdx = headers.indexOf('domaine');
+
+  if (siteWebIdx === -1 || societeUrlIdx === -1) {
+    throw new Error('Le CSV doit contenir les colonnes "site_web" et "societe_url".');
+  }
+
+  const allRows = lines.slice(1).map(parseCsvLine);
+  const toEnrich = allRows.filter(fields => !fields[siteWebIdx] && fields[societeUrlIdx]);
+
+  console.error(`\nRecherche sites web (DuckDuckGo) : ${toEnrich.length} entreprise(s) sans site_web.`);
+
+  let found = 0;
+  let count = 0;
+  for (let i = 0; i < allRows.length; i++) {
+    const fields = allRows[i];
+    if (!fields[siteWebIdx] && fields[societeUrlIdx]) {
+      count++;
+      const nom = fields[nomIdx] ?? '';
+      const adresse = adresseIdx !== -1 ? (fields[adresseIdx] ?? '') : '';
+      const domaine = domaineIdx !== -1 ? (fields[domaineIdx] ?? '') : '';
+      const siteWeb = await searchCompanyWebsite(nom, adresse, domaine);
+      if (siteWeb) {
+        fields[siteWebIdx] = siteWeb;
+        found++;
+        console.error(`  [${count}/${toEnrich.length}] ${nom} → ${siteWeb}`);
+      } else {
+        console.error(`  [${count}/${toEnrich.length}] ${nom} → non trouvé`);
+      }
+      if (count < toEnrich.length) await sleep(DUCKDUCKGO_DELAY_MS);
+    }
+  }
+
+  const updatedContent = [lines[0], ...allRows.map(buildCsvRowFromFields)].join('\n') + '\n';
+  fs.writeFileSync(csvPath, updatedContent, 'utf8');
+  console.error(`\nEnrichissement terminé : ${found} site(s) trouvé(s) sur ${count} entreprise(s) dans ${csvPath}`);
 }
 
 // ─── Config mode ────────────────────────────────────────────────────────────────
@@ -623,6 +715,70 @@ function buildSocieteComSlug(nom) {
     .replace(/[^a-z0-9\s-]/g, '')
     .trim()
     .replace(/\s+/g, '-');
+}
+
+function isDirectoryUrl(url) {
+  return DIRECTORY_DOMAINS.some(d => url.includes(d));
+}
+
+function extractDomainFromUrl(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch (_) {
+    return null;
+  }
+}
+
+function extractCityFromAdresse(adresse) {
+  const match = adresse.match(/\d{5}\s+([A-Z][A-Z\s-]+)$/);
+  if (!match) return '';
+  return match[1].trim().split(/\s+/)[0];
+}
+
+function extractDomainKeywords(domaine) {
+  return (domaine || '').split(/[\s,()]+/).slice(0, 4).join(' ');
+}
+
+function matchesCompanyName(domain, nom) {
+  const tokens = nom.toUpperCase()
+    .split(/[\s\-_().\/&+]+/)
+    .filter(t => t.length > 2 && !COMPANY_NAME_STOP_WORDS.has(t));
+  const domainRoot = domain.toUpperCase().replace(/\.[A-Z]+$/, '').replace(/\.[A-Z]+$/, '');
+  return tokens.some(t => domainRoot.includes(t));
+}
+
+async function searchCompanyWebsite(nom, adresse, domaine) {
+  const city = extractCityFromAdresse(adresse);
+  const keywords = extractDomainKeywords(domaine);
+  const query = [nom, city, keywords].filter(Boolean).join(' ');
+
+  try {
+    const res = await axios.post(DUCKDUCKGO_LITE_URL, `q=${encodeURIComponent(query)}`, {
+      timeout: 15000,
+      responseType: 'arraybuffer',
+      headers: {
+        'User-Agent': 'Mozilla/5.0',
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept-Language': 'fr-FR,fr;q=0.9',
+      },
+    });
+    const html = Buffer.from(res.data).toString('utf8');
+    const $ = cheerio.load(html);
+
+    let found = null;
+    $('a[href]').each((_, el) => {
+      if (found) return;
+      const href = $(el).attr('href');
+      if (!href || !href.startsWith('http') || isDirectoryUrl(href)) return;
+      const domain = extractDomainFromUrl(href);
+      if (domain && matchesCompanyName(domain, nom)) {
+        found = domain;
+      }
+    });
+    return found;
+  } catch (_) {
+    return null;
+  }
 }
 
 async function fetchActiviteDeclareeFromUrl(url) {
